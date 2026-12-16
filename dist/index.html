@@ -26,8 +26,8 @@
     .help { margin: .55rem 0 1rem; }
     form { margin: 0; }
     label { display: block; margin-bottom: .45rem; font-weight: 650; }
-    textarea, input, button { font: inherit; }
-    textarea, input { min-width: 0; width: 100%; padding: .7rem .8rem; border: 1px solid #829b8e; border-radius: .65rem; color: inherit; background: #fff; }
+    textarea, input, select, button { font: inherit; }
+    textarea, input, select { min-width: 0; width: 100%; padding: .7rem .8rem; border: 1px solid #829b8e; border-radius: .65rem; color: inherit; background: #fff; }
     textarea { display: block; min-height: 8.3rem; resize: vertical; line-height: 1.6; }
     button { min-height: 2.75rem; padding: .5rem .8rem; border: 1px solid #b4ccbe; border-radius: .65rem; background: #eef7f1; color: #174c3d; cursor: pointer; font-weight: 650; white-space: nowrap; }
     button:hover { background: #deeee4; }
@@ -35,6 +35,8 @@
     button.primary:hover { background: #103b2e; }
     :focus-visible { outline: 3px solid #32856b; outline-offset: 2px; }
     .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+    .date-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; margin-top: 1rem; }
+    select:disabled { opacity: 1; color: #4c6258; background: #f4f8f5; }
     .list-title { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; }
     .count { padding: .25rem .62rem; border-radius: 2rem; background: #e7f2eb; color: #315448; white-space: nowrap; }
     .field-row { display: flex; gap: .45rem; }
@@ -55,8 +57,18 @@
   <main>
     <header>
       <h1>내 물건 목록</h1>
-      <p>사진을 ChatGPT에 올려 물건 이름을 정리한 다음, 한 줄에 하나씩 복사해 붙여넣으세요.</p>
+      <p>사진을 ChatGPT에서 목록으로 정리한 뒤, 날짜를 고르고 물건 이름을 붙여넣으세요.</p>
     </header>
+    <section class="date-fields" aria-label="목록 날짜 선택">
+      <div>
+        <label for="record-date">목록 날짜</label>
+        <input id="record-date" type="date" required>
+      </div>
+      <div>
+        <label for="saved-dates">저장한 날짜 열기</label>
+        <select id="saved-dates"></select>
+      </div>
+    </section>
     <div class="workspace">
       <section aria-labelledby="import-title">
         <h2 id="import-title">사진에서 정리한 목록 붙여넣기</h2>
@@ -82,29 +94,72 @@
             <button class="primary" type="submit">추가</button>
           </div>
         </form>
-        <p class="empty" id="empty">물건을 붙여넣거나 하나씩 추가해 보세요.</p>
+        <p class="empty" id="empty">이 날짜에는 저장한 물건이 없어요.</p>
         <ul id="items" aria-label="등록한 물건"></ul>
       </section>
     </div>
     <p id="status" class="status" role="status"></p>
   </main>
   <script>
-    const storageKey = 'my-items-photo-class.v1';
+    const legacyStorageKey = 'my-items-photo-class.v1';
+    const storageKey = 'my-items-photo-class.v2';
+    const dateInput = document.querySelector('#record-date');
+    const savedDates = document.querySelector('#saved-dates');
     const linesInput = document.querySelector('#lines');
     const itemInput = document.querySelector('#item');
     const list = document.querySelector('#items');
     const count = document.querySelector('#count');
     const empty = document.querySelector('#empty');
     const status = document.querySelector('#status');
+    const now = new Date();
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+      .map(part => String(part).padStart(2, '0')).join('-');
+    let selectedDate = today;
+    let records = Object.create(null);
     let items = [];
 
+    function readRecords(value) {
+      const parsed = JSON.parse(value);
+      const byDate = Object.create(null);
+      for (const [date, names] of Object.entries(parsed ?? {})) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(date) && Array.isArray(names)) {
+          const validNames = names.filter(name => typeof name === 'string' && name.trim());
+          if (validNames.length) byDate[date] = validNames;
+        }
+      }
+      return byDate;
+    }
+
     try {
-      const savedItems = JSON.parse(localStorage.getItem(storageKey));
-      if (Array.isArray(savedItems)) {
-        items = savedItems.filter(name => typeof name === 'string' && name.trim());
+      const savedRecords = localStorage.getItem(storageKey);
+      if (savedRecords === null) {
+        const previousItems = localStorage.getItem(legacyStorageKey);
+        records = readRecords(JSON.stringify({ [today]: JSON.parse(previousItems) }));
+        if (records[today]) localStorage.setItem(storageKey, JSON.stringify(records));
+      } else {
+        records = readRecords(savedRecords);
       }
     } catch {
       status.textContent = '저장된 목록을 불러올 수 없어요.';
+    }
+    items = [...(records[selectedDate] ?? [])];
+    dateInput.value = selectedDate;
+
+    function renderSavedDates() {
+      const dates = Object.keys(records).sort().reverse();
+      const prompt = new Option(dates.length ? '날짜를 선택하세요' : '저장한 날짜가 없어요', '');
+      const entries = dates.map(date => new Option(`${date} · ${records[date].length}개`, date));
+      savedDates.replaceChildren(prompt, ...entries);
+      savedDates.disabled = dates.length === 0;
+      savedDates.value = records[selectedDate] ? selectedDate : '';
+    }
+
+    function openDate(date) {
+      selectedDate = date;
+      dateInput.value = date;
+      items = [...(records[date] ?? [])];
+      render();
+      status.textContent = `${date} 목록을 열었어요.`;
     }
 
     function makeButton(label, accessibleLabel = label) {
@@ -116,8 +171,18 @@
     }
 
     function save(message) {
+      const updateDate = byDate => {
+        if (items.length) byDate[selectedDate] = [...items];
+        else delete byDate[selectedDate];
+      };
+      updateDate(records);
       try {
-        localStorage.setItem(storageKey, JSON.stringify(items));
+        const latest = localStorage.getItem(storageKey);
+        if (latest !== null) {
+          records = readRecords(latest);
+          updateDate(records);
+        }
+        localStorage.setItem(storageKey, JSON.stringify(records));
         status.textContent = message;
       } catch {
         status.textContent = `${message} 이 브라우저에서 목록을 저장할 수 없어요.`;
@@ -160,6 +225,7 @@
     }
 
     function render() {
+      renderSavedDates();
       count.textContent = `${items.length}개`;
       empty.hidden = items.length > 0;
       list.replaceChildren(...items.map((name, index) => {
@@ -180,6 +246,26 @@
         return row;
       }));
     }
+
+    dateInput.addEventListener('change', () => {
+      if (dateInput.value && dateInput.validity.valid) openDate(dateInput.value);
+      else dateInput.value = selectedDate;
+    });
+
+    savedDates.addEventListener('change', () => {
+      if (savedDates.value) openDate(savedDates.value);
+    });
+
+    window.addEventListener('storage', event => {
+      if (event.key !== storageKey) return;
+      try {
+        records = readRecords(event.newValue);
+        items = [...(records[selectedDate] ?? [])];
+        render();
+      } catch {
+        status.textContent = '다른 탭에서 변경된 목록을 읽을 수 없어요.';
+      }
+    });
 
     document.querySelector('#example').addEventListener('click', () => {
       linesInput.value = '달걀\n우유\n당근';
