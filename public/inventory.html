@@ -29,8 +29,9 @@
     textarea, input, select, button { font: inherit; }
     textarea, input, select { min-width: 0; width: 100%; padding: .7rem .8rem; border: 1px solid #829b8e; border-radius: .65rem; color: inherit; background: #fff; }
     textarea { display: block; min-height: 8.3rem; resize: vertical; line-height: 1.6; }
-    button { min-height: 2.75rem; padding: .5rem .8rem; border: 1px solid #b4ccbe; border-radius: .65rem; background: #eef7f1; color: #174c3d; cursor: pointer; font-weight: 650; white-space: nowrap; }
-    button:hover { background: #deeee4; }
+    button, .button-link { min-height: 2.75rem; padding: .5rem .8rem; border: 1px solid #b4ccbe; border-radius: .65rem; background: #eef7f1; color: #174c3d; cursor: pointer; font-weight: 650; white-space: nowrap; }
+    button:hover, .button-link:hover { background: #deeee4; }
+    .button-link { display: inline-flex; align-items: center; text-decoration: none; }
     button:disabled { cursor: default; opacity: .64; }
     button.primary { color: #fff; border-color: #174c3d; background: #174c3d; }
     button.primary:hover { background: #103b2e; }
@@ -41,6 +42,7 @@
     .list-title { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; }
     .count { padding: .25rem .62rem; border-radius: 2rem; background: #e7f2eb; color: #315448; white-space: nowrap; }
     .field-row { display: flex; gap: .45rem; }
+    .product-search { margin: 1.4rem 0 0; padding-top: 1.1rem; border-top: 1px solid #dce8e0; }
     .empty { margin-top: 1rem; border: 1px dashed #b4ccbe; border-radius: .75rem; padding: .9rem; }
     ul { margin: .8rem 0 0; padding: 0; list-style: none; }
     li { display: flex; align-items: center; gap: .4rem; padding: .65rem 0; border-top: 1px solid #dce8e0; }
@@ -54,6 +56,10 @@
     @media (max-width: 46rem) {
       main { padding: 1rem 0 2rem; }
       .workspace { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 32rem) {
+      li { flex-wrap: wrap; }
+      .name { flex-basis: 100%; }
     }
   </style>
 </head>
@@ -91,6 +97,13 @@
           <div class="actions">
             <button class="primary" type="submit">목록 만들기</button>
             <button id="example" type="button">예시 넣기</button>
+          </div>
+        </form>
+        <form class="product-search" action="https://www.coupang.com/np/search" method="get" target="_blank" rel="noopener noreferrer">
+          <label for="product-query">쿠팡에서 물건 찾기</label>
+          <div class="field-row">
+            <input id="product-query" name="q" type="search" placeholder="예: 롤휴지 30개입" maxlength="160" pattern=".*\S.*" required>
+            <button type="submit">쿠팡 검색</button>
           </div>
         </form>
       </section>
@@ -182,6 +195,19 @@
       button.textContent = label;
       button.setAttribute('aria-label', accessibleLabel);
       return button;
+    }
+
+    function makeCoupangLink(name) {
+      const url = new URL('https://www.coupang.com/np/search');
+      url.searchParams.set('q', name);
+      const link = document.createElement('a');
+      link.className = 'button-link';
+      link.href = url.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = '쿠팡 검색';
+      link.setAttribute('aria-label', `${name} 쿠팡에서 검색 (새 탭)`);
+      return link;
     }
 
     function updateControls() {
@@ -326,7 +352,7 @@
             (nextRow?.querySelector('button') ?? itemInput).focus();
           }
         });
-        row.append(text, edit, remove);
+        row.append(text, makeCoupangLink(name), edit, remove);
         return row;
       }));
       updateControls();
