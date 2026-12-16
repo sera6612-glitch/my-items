@@ -8,6 +8,13 @@
       "when": 1797414420950,
       "tag": "0000_daily_lists",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797417740838,
+      "tag": "0001_shopping_items",
+      "breakpoints": true
     }
   ]
 }

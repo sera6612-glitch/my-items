@@ -51,11 +51,16 @@
     li form { width: 100%; }
     .status { min-height: 1.65em; margin: .85rem 0 0; color: #315448; line-height: 1.55; }
     .sync { margin-top: 1rem; }
+    .shopping { margin-top: 1rem; }
+    .shopping-fields { display: grid; grid-template-columns: 2fr 1fr auto; align-items: end; gap: .65rem; }
+    .shopping-fields > * { min-width: 0; }
     .sync p { line-height: 1.55; }
     .sync a { align-self: center; color: #174c3d; }
     @media (max-width: 46rem) {
       main { padding: 1rem 0 2rem; }
       .workspace { grid-template-columns: 1fr; }
+      .shopping-fields { grid-template-columns: 1fr; }
+      .shopping-fields button { justify-self: start; }
     }
     @media (max-width: 32rem) {
       li { flex-wrap: wrap; }
@@ -124,6 +129,27 @@
       </section>
     </div>
     <p id="status" class="status" role="status"></p>
+    <section class="shopping" aria-labelledby="shopping-title">
+      <div class="list-title">
+        <h2 id="shopping-title">살 물건</h2>
+        <span class="count" id="shopping-count">0개</span>
+      </div>
+      <p class="help" id="shopping-help">쿠팡 상품 페이지에서 링크를 복사해 붙여넣으세요.</p>
+      <form id="shopping-form" class="shopping-fields">
+        <div>
+          <label for="shopping-url">쿠팡 상품 링크</label>
+          <input id="shopping-url" type="url" maxlength="2048" placeholder="https://www.coupang.com/vp/products/…" aria-describedby="shopping-help" required>
+        </div>
+        <div>
+          <label for="shopping-name">물건 이름 (선택)</label>
+          <input id="shopping-name" maxlength="160" placeholder="예: 롤휴지 30개입">
+        </div>
+        <button id="shopping-save" class="primary" type="submit" disabled>살 물건에 저장</button>
+      </form>
+      <p class="empty" id="shopping-empty" hidden>저장한 상품이 없어요.</p>
+      <ul id="shopping-items" aria-label="저장한 쿠팡 상품"></ul>
+      <p id="shopping-status" class="status" role="status">저장한 상품을 불러오는 중이에요.</p>
+    </section>
   </main>
   <script>
     const legacyStorageKey = 'my-items-photo-class.v1';
@@ -140,6 +166,15 @@
     const refreshButton = document.querySelector('#refresh');
     const importButton = document.querySelector('#import-local');
     const signIn = document.querySelector('#sign-in');
+    const shoppingEndpoint = '/api/shopping';
+    const shoppingForm = document.querySelector('#shopping-form');
+    const shoppingUrl = document.querySelector('#shopping-url');
+    const shoppingName = document.querySelector('#shopping-name');
+    const shoppingSave = document.querySelector('#shopping-save');
+    const shoppingList = document.querySelector('#shopping-items');
+    const shoppingCount = document.querySelector('#shopping-count');
+    const shoppingEmpty = document.querySelector('#shopping-empty');
+    const shoppingStatus = document.querySelector('#shopping-status');
     const now = new Date();
     const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
       .map(part => String(part).padStart(2, '0')).join('-');
@@ -148,6 +183,9 @@
     let items = [];
     let ready = false;
     let busy = false;
+    let shoppingBusy = false;
+    let shoppingReady = false;
+    let shoppingItems = [];
     let localRecords = {};
 
     function getLocalRecords() {
@@ -218,8 +256,8 @@
       }
     }
 
-    async function syncRequest(method, body) {
-      const response = await fetch('/api/records', {
+    async function syncRequest(method, body, path = '/api/records') {
+      const response = await fetch(path, {
         method,
         cache: 'no-store',
         ...(body ? {
@@ -230,6 +268,87 @@
       if (!response.ok) throw new Error(String(response.status));
       return response.json();
     }
+
+    function renderShopping() {
+      shoppingSave.disabled = shoppingBusy || !shoppingReady;
+      shoppingCount.textContent = `${shoppingItems.length}개`;
+      shoppingEmpty.hidden = !shoppingReady || shoppingItems.length > 0;
+      shoppingList.replaceChildren(...shoppingItems.map(item => {
+        const row = document.createElement('li');
+        const name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = item.name;
+        const link = document.createElement('a');
+        link.className = 'button-link';
+        link.href = item.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = '쿠팡에서 열기';
+        link.setAttribute('aria-label', `${item.name} 쿠팡에서 열기 (새 탭)`);
+        const remove = makeButton('삭제', `${item.name} 삭제`);
+        remove.disabled = shoppingBusy || !shoppingReady;
+        remove.addEventListener('click', () => {
+          return updateShopping(async () => {
+            await syncRequest('DELETE', { id: item.id }, shoppingEndpoint);
+            shoppingItems = shoppingItems.filter(saved => saved.id !== item.id);
+            shoppingStatus.textContent = '살 물건에서 삭제했어요.';
+          });
+        });
+        row.append(name, link, remove);
+        return row;
+      }));
+    }
+
+    async function updateShopping(action) {
+      if (shoppingBusy) return;
+      shoppingBusy = true;
+      renderShopping();
+      try {
+        await action();
+      } catch (error) {
+        if (error.message === '401') {
+          shoppingReady = false;
+          shoppingItems = [];
+          showSyncError(error);
+          shoppingStatus.textContent = 'ChatGPT로 로그인하면 살 물건을 저장할 수 있어요.';
+        } else if (error.message === '400') {
+          shoppingStatus.textContent = '쿠팡의 검색 결과 주소 대신 상품 페이지의 링크를 붙여넣어 주세요.';
+        } else {
+          shoppingStatus.textContent = '살 물건 목록을 업데이트하지 못했어요. 잠시 후 다시 시도해 주세요.';
+        }
+      } finally {
+        shoppingBusy = false;
+        renderShopping();
+      }
+    }
+
+    function refreshShopping() {
+      return updateShopping(async () => {
+        const data = await syncRequest('GET', undefined, shoppingEndpoint);
+        shoppingItems = data.items;
+        shoppingReady = true;
+        shoppingStatus.textContent = '';
+      });
+    }
+
+    shoppingForm.addEventListener('submit', event => {
+      event.preventDefault();
+      if (!shoppingReady) return;
+      const name = shoppingName.value;
+      const url = shoppingUrl.value;
+      return updateShopping(async () => {
+        const data = await syncRequest('POST', { url, name }, shoppingEndpoint);
+        if (data.duplicate) {
+          shoppingItems = (await syncRequest('GET', undefined, shoppingEndpoint)).items;
+          shoppingStatus.textContent = '이미 살 물건에 저장한 상품이에요.';
+          return;
+        }
+        shoppingItems.unshift(data.item);
+        if (shoppingUrl.value === url) shoppingUrl.value = '';
+        if (shoppingName.value === name) shoppingName.value = '';
+        shoppingStatus.textContent = '살 물건에 저장했어요.';
+      });
+    });
 
     function showSyncError(error) {
       if (error.message === '401') {
@@ -367,9 +486,14 @@
       if (savedDates.value) openDate(savedDates.value);
     });
 
-    refreshButton.addEventListener('click', refresh);
+    refreshButton.addEventListener('click', () => {
+      refresh();
+      refreshShopping();
+    });
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !document.querySelector('#items form')) refresh();
+      if (document.hidden) return;
+      if (!document.querySelector('#items form')) refresh();
+      refreshShopping();
     });
     importButton.addEventListener('click', async () => {
       if (busy || !ready) return;
@@ -430,6 +554,7 @@
 
     render();
     refresh();
+    refreshShopping();
   </script>
 </body>
 </html>

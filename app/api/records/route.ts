@@ -2,12 +2,9 @@ import { and, eq } from "drizzle-orm";
 import { getChatGPTUser } from "../../chatgpt-auth";
 import { getDb } from "../../../db";
 import { dailyLists } from "../../../db/schema";
+import { json, readBody } from "../request";
 
 export const dynamic = "force-dynamic";
-
-function json(data: object, status = 200) {
-  return Response.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
-}
 
 function validDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -18,19 +15,6 @@ function validDate(value: unknown): value is string {
 function validItems(value: unknown): value is string[] {
   return Array.isArray(value) && value.length <= 200 &&
     value.every(item => typeof item === "string" && item.trim() && item.length <= 160);
-}
-
-async function readBody(request: Request): Promise<unknown> {
-  if (!request.headers.get("content-type")?.startsWith("application/json")) return null;
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) return null;
-  const text = await request.text();
-  if (text.length > 250_000) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
 }
 
 export async function GET() {
