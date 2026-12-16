@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="사진에서 정리한 물건 이름을 붙여넣고 내 목록을 관리하세요.">
+  <title>내 물건 목록</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+      color: #172e28;
+      background: #f1f7f3;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100% - 2rem, 67rem); margin: 0 auto; padding: 3rem 0; }
+    header { border-radius: 1.4rem; padding: clamp(1.6rem, 5vw, 3.2rem); color: #fff; background: #174c3d; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(2rem, 6vw, 3.25rem); letter-spacing: -.055em; }
+    header p { margin-top: .75rem; line-height: 1.65; color: #e1f5eb; }
+    .workspace { display: grid; grid-template-columns: 1fr 1.1fr; align-items: start; gap: 1rem; margin-top: 1rem; }
+    section { background: #fff; border: 1px solid #d7e6dd; border-radius: 1.2rem; padding: clamp(1rem, 3vw, 1.5rem); }
+    h2 { font-size: 1.3rem; letter-spacing: -.035em; }
+    .help, .empty { color: #4c6258; line-height: 1.6; }
+    .help { margin: .55rem 0 1rem; }
+    form { margin: 0; }
+    label { display: block; margin-bottom: .45rem; font-weight: 650; }
+    textarea, input, button { font: inherit; }
+    textarea, input { min-width: 0; width: 100%; padding: .7rem .8rem; border: 1px solid #829b8e; border-radius: .65rem; color: inherit; background: #fff; }
+    textarea { display: block; min-height: 8.3rem; resize: vertical; line-height: 1.6; }
+    button { min-height: 2.75rem; padding: .5rem .8rem; border: 1px solid #b4ccbe; border-radius: .65rem; background: #eef7f1; color: #174c3d; cursor: pointer; font-weight: 650; white-space: nowrap; }
+    button:hover { background: #deeee4; }
+    button.primary { color: #fff; border-color: #174c3d; background: #174c3d; }
+    button.primary:hover { background: #103b2e; }
+    :focus-visible { outline: 3px solid #32856b; outline-offset: 2px; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+    .list-title { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+    .count { padding: .25rem .62rem; border-radius: 2rem; background: #e7f2eb; color: #315448; white-space: nowrap; }
+    .field-row { display: flex; gap: .45rem; }
+    .empty { margin-top: 1rem; border: 1px dashed #b4ccbe; border-radius: .75rem; padding: .9rem; }
+    ul { margin: .8rem 0 0; padding: 0; list-style: none; }
+    li { display: flex; align-items: center; gap: .4rem; padding: .65rem 0; border-top: 1px solid #dce8e0; }
+    li:first-child { border-top: 0; }
+    .name { flex: 1; overflow-wrap: anywhere; }
+    li form { width: 100%; }
+    .status { min-height: 1.65em; margin: .85rem 0 0; color: #315448; line-height: 1.55; }
+    @media (max-width: 46rem) {
+      main { padding: 1rem 0 2rem; }
+      .workspace { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>내 물건 목록</h1>
+      <p>사진을 ChatGPT에 올려 물건 이름을 정리한 다음, 한 줄에 하나씩 복사해 붙여넣으세요.</p>
+    </header>
+    <div class="workspace">
+      <section aria-labelledby="import-title">
+        <h2 id="import-title">사진에서 정리한 목록 붙여넣기</h2>
+        <p class="help" id="import-help">직접 해보기 전에 냉장고 예시로 연습할 수 있어요.</p>
+        <form id="import-form">
+          <label for="lines">물건 이름</label>
+          <textarea id="lines" aria-describedby="import-help" placeholder="달걀&#10;우유&#10;당근" required></textarea>
+          <div class="actions">
+            <button class="primary" type="submit">목록 만들기</button>
+            <button id="example" type="button">예시 넣기</button>
+          </div>
+        </form>
+      </section>
+      <section aria-labelledby="list-title">
+        <div class="list-title">
+          <h2 id="list-title">내 목록</h2>
+          <span class="count" id="count">0개</span>
+        </div>
+        <form id="add-form">
+          <label for="item">물건 하나 추가</label>
+          <div class="field-row">
+            <input id="item" placeholder="예: 사과" required>
+            <button class="primary" type="submit">추가</button>
+          </div>
+        </form>
+        <p class="empty" id="empty">물건을 붙여넣거나 하나씩 추가해 보세요.</p>
+        <ul id="items" aria-label="등록한 물건"></ul>
+      </section>
+    </div>
+    <p id="status" class="status" role="status"></p>
+  </main>
+  <script>
+    const storageKey = 'my-items-photo-class.v1';
+    const linesInput = document.querySelector('#lines');
+    const itemInput = document.querySelector('#item');
+    const list = document.querySelector('#items');
+    const count = document.querySelector('#count');
+    const empty = document.querySelector('#empty');
+    const status = document.querySelector('#status');
+    let items = [];
+
+    try {
+      const savedItems = JSON.parse(localStorage.getItem(storageKey));
+      if (Array.isArray(savedItems)) {
+        items = savedItems.filter(name => typeof name === 'string' && name.trim());
+      }
+    } catch {
+      status.textContent = '저장된 목록을 불러올 수 없어요.';
+    }
+
+    function makeButton(label, accessibleLabel = label) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.setAttribute('aria-label', accessibleLabel);
+      return button;
+    }
+
+    function save(message) {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(items));
+        status.textContent = message;
+      } catch {
+        status.textContent = `${message} 이 브라우저에서 목록을 저장할 수 없어요.`;
+      }
+      render();
+    }
+
+    function openEditor(row, name, index) {
+      const form = document.createElement('form');
+      form.className = 'field-row';
+      const input = document.createElement('input');
+      input.value = name;
+      input.required = true;
+      input.setAttribute('aria-label', `${name} 이름 수정`);
+      const submit = makeButton('저장');
+      submit.type = 'submit';
+      submit.className = 'primary';
+      const cancel = makeButton('취소');
+      form.append(input, submit, cancel);
+      row.replaceChildren(form);
+      input.focus();
+      input.select();
+
+      cancel.addEventListener('click', () => {
+        render();
+        list.children[index].querySelector('button').focus();
+      });
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const updated = input.value.trim();
+        if (!updated) {
+          status.textContent = '물건 이름을 입력해 주세요.';
+          input.focus();
+          return;
+        }
+        items[index] = updated;
+        save('물건 이름을 수정했어요.');
+        list.children[index].querySelector('button').focus();
+      });
+    }
+
+    function render() {
+      count.textContent = `${items.length}개`;
+      empty.hidden = items.length > 0;
+      list.replaceChildren(...items.map((name, index) => {
+        const row = document.createElement('li');
+        const text = document.createElement('span');
+        text.className = 'name';
+        text.textContent = name;
+        const edit = makeButton('수정', `${name} 수정`);
+        edit.addEventListener('click', () => openEditor(row, name, index));
+        const remove = makeButton('삭제', `${name} 삭제`);
+        remove.addEventListener('click', () => {
+          items.splice(index, 1);
+          save(`${name} 항목을 삭제했어요.`);
+          const nextRow = list.children[index] ?? list.lastElementChild;
+          (nextRow?.querySelector('button') ?? itemInput).focus();
+        });
+        row.append(text, edit, remove);
+        return row;
+      }));
+    }
+
+    document.querySelector('#example').addEventListener('click', () => {
+      linesInput.value = '달걀\n우유\n당근';
+      linesInput.focus();
+    });
+
+    document.querySelector('#import-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const names = linesInput.value.split(/\r?\n/)
+        .map(line => line.replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+)/, '').trim())
+        .filter(Boolean);
+      if (!names.length) {
+        status.textContent = '물건 이름을 한 줄에 하나씩 입력해 주세요.';
+        linesInput.focus();
+        return;
+      }
+      items.push(...names);
+      linesInput.value = '';
+      save(`${names.length}개를 내 목록에 추가했어요.`);
+    });
+
+    document.querySelector('#add-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const name = itemInput.value.trim();
+      if (!name) {
+        status.textContent = '물건 이름을 입력해 주세요.';
+        itemInput.focus();
+        return;
+      }
+      items.push(name);
+      itemInput.value = '';
+      save(`${name} 항목을 추가했어요.`);
+      itemInput.focus();
+    });
+
+    render();
+  </script>
+</body>
+</html>
