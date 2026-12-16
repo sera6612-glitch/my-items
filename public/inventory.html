@@ -31,6 +31,7 @@
     textarea { display: block; min-height: 8.3rem; resize: vertical; line-height: 1.6; }
     button { min-height: 2.75rem; padding: .5rem .8rem; border: 1px solid #b4ccbe; border-radius: .65rem; background: #eef7f1; color: #174c3d; cursor: pointer; font-weight: 650; white-space: nowrap; }
     button:hover { background: #deeee4; }
+    button:disabled { cursor: default; opacity: .64; }
     button.primary { color: #fff; border-color: #174c3d; background: #174c3d; }
     button.primary:hover { background: #103b2e; }
     :focus-visible { outline: 3px solid #32856b; outline-offset: 2px; }
@@ -47,6 +48,9 @@
     .name { flex: 1; overflow-wrap: anywhere; }
     li form { width: 100%; }
     .status { min-height: 1.65em; margin: .85rem 0 0; color: #315448; line-height: 1.55; }
+    .sync { margin-top: 1rem; }
+    .sync p { line-height: 1.55; }
+    .sync a { align-self: center; color: #174c3d; }
     @media (max-width: 46rem) {
       main { padding: 1rem 0 2rem; }
       .workspace { grid-template-columns: 1fr; }
@@ -59,6 +63,14 @@
       <h1>내 물건 목록</h1>
       <p>사진을 ChatGPT에서 목록으로 정리한 뒤, 날짜를 고르고 물건 이름을 붙여넣으세요.</p>
     </header>
+    <section class="sync" aria-label="계정 저장">
+      <p id="sync-status">계정에 저장한 목록을 불러오는 중이에요.</p>
+      <div class="actions">
+        <button id="refresh" type="button">다른 기기 기록 불러오기</button>
+        <button id="import-local" type="button" hidden>이 브라우저의 기존 목록 가져오기</button>
+        <a id="sign-in" href="/signin-with-chatgpt?return_to=/" target="_top" hidden>ChatGPT로 로그인</a>
+      </div>
+    </section>
     <section class="date-fields" aria-label="목록 날짜 선택">
       <div>
         <label for="record-date">목록 날짜</label>
@@ -90,7 +102,7 @@
         <form id="add-form">
           <label for="item">물건 하나 추가</label>
           <div class="field-row">
-            <input id="item" placeholder="예: 사과" required>
+          <input id="item" placeholder="예: 사과" maxlength="160" required>
             <button class="primary" type="submit">추가</button>
           </div>
         </form>
@@ -102,7 +114,7 @@
   </main>
   <script>
     const legacyStorageKey = 'my-items-photo-class.v1';
-    const storageKey = 'my-items-photo-class.v2';
+    const localRecordsKey = 'my-items-photo-class.v2';
     const dateInput = document.querySelector('#record-date');
     const savedDates = document.querySelector('#saved-dates');
     const linesInput = document.querySelector('#lines');
@@ -111,17 +123,27 @@
     const count = document.querySelector('#count');
     const empty = document.querySelector('#empty');
     const status = document.querySelector('#status');
+    const syncStatus = document.querySelector('#sync-status');
+    const refreshButton = document.querySelector('#refresh');
+    const importButton = document.querySelector('#import-local');
+    const signIn = document.querySelector('#sign-in');
     const now = new Date();
     const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
       .map(part => String(part).padStart(2, '0')).join('-');
     let selectedDate = today;
-    let records = Object.create(null);
+    let records = new Map();
     let items = [];
+    let ready = false;
+    let busy = false;
+    let localRecords = {};
 
-    function readRecords(value) {
-      const parsed = JSON.parse(value);
-      const byDate = Object.create(null);
-      for (const [date, names] of Object.entries(parsed ?? {})) {
+    function getLocalRecords() {
+      const current = localStorage.getItem(localRecordsKey);
+      const previous = current === null
+        ? { [today]: JSON.parse(localStorage.getItem(legacyStorageKey)) }
+        : JSON.parse(current);
+      const byDate = {};
+      for (const [date, names] of Object.entries(previous ?? {})) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(date) && Array.isArray(names)) {
           const validNames = names.filter(name => typeof name === 'string' && name.trim());
           if (validNames.length) byDate[date] = validNames;
@@ -131,33 +153,25 @@
     }
 
     try {
-      const savedRecords = localStorage.getItem(storageKey);
-      if (savedRecords === null) {
-        const previousItems = localStorage.getItem(legacyStorageKey);
-        records = readRecords(JSON.stringify({ [today]: JSON.parse(previousItems) }));
-        if (records[today]) localStorage.setItem(storageKey, JSON.stringify(records));
-      } else {
-        records = readRecords(savedRecords);
-      }
+      localRecords = getLocalRecords();
     } catch {
-      status.textContent = '저장된 목록을 불러올 수 없어요.';
+      status.textContent = '이 브라우저에서 기존 목록을 읽을 수 없어요.';
     }
-    items = [...(records[selectedDate] ?? [])];
     dateInput.value = selectedDate;
 
     function renderSavedDates() {
-      const dates = Object.keys(records).sort().reverse();
+      const dates = [...records.keys()].filter(date => records.get(date).items.length).sort().reverse();
       const prompt = new Option(dates.length ? '날짜를 선택하세요' : '저장한 날짜가 없어요', '');
-      const entries = dates.map(date => new Option(`${date} · ${records[date].length}개`, date));
+      const entries = dates.map(date => new Option(`${date} · ${records.get(date).items.length}개`, date));
       savedDates.replaceChildren(prompt, ...entries);
       savedDates.disabled = dates.length === 0;
-      savedDates.value = records[selectedDate] ? selectedDate : '';
+      savedDates.value = dates.includes(selectedDate) ? selectedDate : '';
     }
 
     function openDate(date) {
       selectedDate = date;
       dateInput.value = date;
-      items = [...(records[date] ?? [])];
+      items = records.get(date)?.items ?? [];
       render();
       status.textContent = `${date} 목록을 열었어요.`;
     }
@@ -170,24 +184,90 @@
       return button;
     }
 
-    function save(message) {
-      const updateDate = byDate => {
-        if (items.length) byDate[selectedDate] = [...items];
-        else delete byDate[selectedDate];
-      };
-      updateDate(records);
-      try {
-        const latest = localStorage.getItem(storageKey);
-        if (latest !== null) {
-          records = readRecords(latest);
-          updateDate(records);
-        }
-        localStorage.setItem(storageKey, JSON.stringify(records));
-        status.textContent = message;
-      } catch {
-        status.textContent = `${message} 이 브라우저에서 목록을 저장할 수 없어요.`;
+    function updateControls() {
+      refreshButton.disabled = busy;
+      importButton.disabled = busy || !ready;
+      for (const button of document.querySelectorAll('#import-form button[type=submit], #add-form button, #items button')) {
+        button.disabled = busy || !ready;
       }
+    }
+
+    async function syncRequest(method, body) {
+      const response = await fetch('/api/records', {
+        method,
+        cache: 'no-store',
+        ...(body ? {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        } : {})
+      });
+      if (!response.ok) throw new Error(String(response.status));
+      return response.json();
+    }
+
+    function showSyncError(error) {
+      if (error.message === '401') {
+        ready = false;
+        signIn.hidden = false;
+        syncStatus.textContent = 'ChatGPT로 로그인하면 계정에 목록을 저장할 수 있어요.';
+      } else {
+        syncStatus.textContent = '계정 저장소에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.';
+      }
+    }
+
+    async function loadRecords() {
+      const data = await syncRequest('GET');
+      records = new Map(data.records.map(record => [record.date, record]));
+      items = records.get(selectedDate)?.items ?? [];
+      ready = true;
+      signIn.hidden = true;
+      syncStatus.textContent = '목록을 ChatGPT 계정에 저장해요. 다른 기기에서도 같은 계정으로 열어 보세요.';
+      importButton.hidden = !Object.keys(localRecords).some(date => !records.has(date));
       render();
+    }
+
+    async function refresh() {
+      if (busy) return;
+      busy = true;
+      updateControls();
+      try {
+        await loadRecords();
+      } catch (error) {
+        showSyncError(error);
+      } finally {
+        busy = false;
+        updateControls();
+      }
+    }
+
+    async function save(nextItems, message) {
+      if (!ready || busy) return false;
+      if (nextItems.length > 200 || nextItems.some(name => name.length > 160)) {
+        status.textContent = '한 날짜에 최대 200개까지, 물건 이름은 160자까지 저장할 수 있어요.';
+        return false;
+      }
+      const date = selectedDate;
+      busy = true;
+      updateControls();
+      try {
+        const data = await syncRequest('PUT', { date, items: nextItems, revision: records.get(date)?.revision ?? 0 });
+        records.set(date, data);
+        if (selectedDate === date) items = data.items;
+        status.textContent = message;
+        render();
+        return true;
+      } catch (error) {
+        if (error.message === '409') {
+          status.textContent = '다른 기기에서 이 날짜의 목록을 바꿨어요. 최신 기록을 불러온 뒤 다시 시도해 주세요.';
+        } else {
+          showSyncError(error);
+          status.textContent = '변경 내용을 저장하지 못했어요. 다시 시도해 주세요.';
+        }
+        return false;
+      } finally {
+        busy = false;
+        updateControls();
+      }
     }
 
     function openEditor(row, name, index) {
@@ -195,6 +275,7 @@
       form.className = 'field-row';
       const input = document.createElement('input');
       input.value = name;
+      input.maxLength = 160;
       input.required = true;
       input.setAttribute('aria-label', `${name} 이름 수정`);
       const submit = makeButton('저장');
@@ -210,7 +291,7 @@
         render();
         list.children[index].querySelector('button').focus();
       });
-      form.addEventListener('submit', event => {
+      form.addEventListener('submit', async event => {
         event.preventDefault();
         const updated = input.value.trim();
         if (!updated) {
@@ -218,9 +299,11 @@
           input.focus();
           return;
         }
-        items[index] = updated;
-        save('물건 이름을 수정했어요.');
-        list.children[index].querySelector('button').focus();
+        const nextItems = [...items];
+        nextItems[index] = updated;
+        if (await save(nextItems, '물건 이름을 수정했어요.')) {
+          list.children[index]?.querySelector('button').focus();
+        }
       });
     }
 
@@ -236,15 +319,17 @@
         const edit = makeButton('수정', `${name} 수정`);
         edit.addEventListener('click', () => openEditor(row, name, index));
         const remove = makeButton('삭제', `${name} 삭제`);
-        remove.addEventListener('click', () => {
-          items.splice(index, 1);
-          save(`${name} 항목을 삭제했어요.`);
-          const nextRow = list.children[index] ?? list.lastElementChild;
-          (nextRow?.querySelector('button') ?? itemInput).focus();
+        remove.addEventListener('click', async () => {
+          const nextItems = items.filter((_, itemIndex) => itemIndex !== index);
+          if (await save(nextItems, `${name} 항목을 삭제했어요.`)) {
+            const nextRow = list.children[index] ?? list.lastElementChild;
+            (nextRow?.querySelector('button') ?? itemInput).focus();
+          }
         });
         row.append(text, edit, remove);
         return row;
       }));
+      updateControls();
     }
 
     dateInput.addEventListener('change', () => {
@@ -256,14 +341,30 @@
       if (savedDates.value) openDate(savedDates.value);
     });
 
-    window.addEventListener('storage', event => {
-      if (event.key !== storageKey) return;
+    refreshButton.addEventListener('click', refresh);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !document.querySelector('#items form')) refresh();
+    });
+    importButton.addEventListener('click', async () => {
+      if (busy || !ready) return;
+      busy = true;
+      updateControls();
       try {
-        records = readRecords(event.newValue);
-        items = [...(records[selectedDate] ?? [])];
-        render();
-      } catch {
-        status.textContent = '다른 탭에서 변경된 목록을 읽을 수 없어요.';
+        const result = await syncRequest('POST', { records: localRecords });
+        await loadRecords();
+        const skipped = result.skipped.length
+          ? ` 같은 날짜가 이미 있는 ${result.skipped.length}일의 계정 목록은 그대로 두었어요.` : '';
+        status.textContent = `기존 목록 ${result.imported.length}일치를 가져왔어요.${skipped}`;
+      } catch (error) {
+        if (error.message === '400') {
+          status.textContent = '가져올 목록이 너무 크거나 긴 이름이 있어요. 물건 이름을 날짜별로 붙여넣어 주세요.';
+        } else {
+          showSyncError(error);
+          status.textContent = '기존 목록을 가져오지 못했어요. 브라우저에 남은 자료는 그대로 있어요.';
+        }
+      } finally {
+        busy = false;
+        updateControls();
       }
     });
 
@@ -272,7 +373,7 @@
       linesInput.focus();
     });
 
-    document.querySelector('#import-form').addEventListener('submit', event => {
+    document.querySelector('#import-form').addEventListener('submit', async event => {
       event.preventDefault();
       const names = linesInput.value.split(/\r?\n/)
         .map(line => line.replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+)/, '').trim())
@@ -282,12 +383,12 @@
         linesInput.focus();
         return;
       }
-      items.push(...names);
-      linesInput.value = '';
-      save(`${names.length}개를 내 목록에 추가했어요.`);
+      if (await save([...items, ...names], `${names.length}개를 내 목록에 추가했어요.`)) {
+        linesInput.value = '';
+      }
     });
 
-    document.querySelector('#add-form').addEventListener('submit', event => {
+    document.querySelector('#add-form').addEventListener('submit', async event => {
       event.preventDefault();
       const name = itemInput.value.trim();
       if (!name) {
@@ -295,13 +396,14 @@
         itemInput.focus();
         return;
       }
-      items.push(name);
-      itemInput.value = '';
-      save(`${name} 항목을 추가했어요.`);
-      itemInput.focus();
+      if (await save([...items, name], `${name} 항목을 추가했어요.`)) {
+        itemInput.value = '';
+        itemInput.focus();
+      }
     });
 
     render();
+    refresh();
   </script>
 </body>
 </html>
